@@ -1,0 +1,13 @@
+/data/
+/bin/
+/obj/
+/qa*/
+*.exe
+*.zip
+*.log
+*.tmp
+*.user
+config.json
+config.prev.json
+widgets.json
+*.pdb

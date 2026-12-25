@@ -1,0 +1,26 @@
+﻿using System;using System.IO;using System.Linq;using System.Drawing;using System.Windows.Forms;using System.Threading;using System.Reflection;using System.Collections.Generic;using LiteDesk;
+class UnifiedFilesTests{
+ [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context); static int n;static void A(bool b,string msg){if(!b)throw new Exception(msg);n++;Console.WriteLine("PASS "+msg);}
+ static T G<T>(FenceForm f,string name){return (T)typeof(FenceForm).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(f);}
+ [STAThread]static int Main(string[] args){try{
+ if(args.Length>1&&args[1]=="96")SetThreadDpiAwarenessContext(new IntPtr(-1));Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+ var area=new Rectangle(0,0,1920,1080);var cfg=DeskDefaults.Create(area);
+ A(cfg.Zones.Count==2&&cfg.Zones.Any(z=>z.Id=="apps")&&cfg.Zones.Any(z=>z.Id=="docs"&&z.Title=="文件资料"),"two default panels");
+ string root=Path.Combine(Path.GetTempPath(),"LiteDesk-unified-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);string d=Path.Combine(root,"desktop");Directory.CreateDirectory(d);string pub=Path.Combine(root,"public");Directory.CreateDirectory(pub);File.SetAttributes(pub,FileAttributes.Directory|FileAttributes.Hidden);
+ foreach(string name in new[]{"Chrome.lnk","材料.docx","照片.png","文件.zip","音乐.mp3","未知.dat"})File.WriteAllText(Path.Combine(d,name),"fixture");Directory.CreateDirectory(Path.Combine(pub,"文件夹"));
+ var snap=Catalog.Scan(cfg,new[]{d,pub},CancellationToken.None);
+ A(snap.All.Count==7&&snap.ByZone["apps"].Count==1&&snap.ByZone["docs"].Count==6,"all six file types and one app separated");
+ var panel=cfg.Zones.Single(x=>x.Id=="docs");using(var f=new FenceForm(panel,"crystal",false)){float dpi;using(var g=f.CreateGraphics())dpi=g.DpiX;f.Bounds=new Rectangle(0,0,(int)(420*dpi/96),(int)(300*dpi/96));f.Show();f.UpdateItems(snap.ByZone["docs"]);Application.DoEvents();
+ var kinds=G<List<string>>(f,"filterKinds");A(kinds.SequenceEqual(new[]{"all","folder","document","picture","archive","media","other"}),"all six stable filter tabs");
+ var entries=G<List<DeskItem>>(f,"entries");A(entries.Count==6,"initial all files");
+ var set=typeof(FenceForm).GetMethod("SetFilter",BindingFlags.NonPublic|BindingFlags.Instance);
+ var bounds=typeof(FenceForm).GetMethod("FilterBounds",BindingFlags.NonPublic|BindingFlags.Instance);var click=typeof(FenceForm).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance);foreach(var k in kinds.ToArray().Skip(1)){var r=(Rectangle)bounds.Invoke(f,new object[]{kinds.IndexOf(k)});A(!r.IsEmpty,"visible tab "+k);click.Invoke(f,new object[]{new MouseEventArgs(MouseButtons.Left,1,r.X+r.Width/2,r.Y+r.Height/2,0)});A(entries.Count==1&&entries[0].Kind==k,"click filter "+k);}
+ set.Invoke(f,new object[]{"all",""});A(entries.Count==6,"return all");
+ Application.DoEvents();using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(Point.Empty,b.Size));b.Save(args[0]);} f.Width=(int)(205*dpi/96);var compact=(bool)typeof(FenceForm).GetProperty("CompactFilter",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(f,null);A(compact,"narrow uses dropdown");var rr=(Rectangle)bounds.Invoke(f,new object[]{0});click.Invoke(f,new object[]{new MouseEventArgs(MouseButtons.Left,1,rr.X+rr.Width/2,rr.Y+rr.Height/2,0)});Application.DoEvents();var menu=G<ContextMenuStrip>(f,"filterMenu");menu.Items.Cast<ToolStripItem>().Single(x=>x.Text=="文件夹").PerformClick();menu.Close();A(entries.Count==1&&entries[0].IsDirectory,"compact dropdown works");Console.WriteLine("DPI "+dpi);
+ }
+ var old=DeskDefaults.Create(area);var docs=old.Zones.Single(x=>x.Id=="docs");docs.Title="文档资料";var folders=new ZoneConfig{Id="folders",Title="文件夹",Kind="desktop"};var other=new ZoneConfig{Id="other",Title="其他项目",Kind="desktop",Collapsed=true};var pics=new ZoneConfig{Id="pics",Title="图片素材",Kind="desktop"};string path=Path.Combine(d,"材料.docx");docs.Pins.Add(path);folders.Pins.Add(path);folders.Pins.Add(Path.Combine(pub,"文件夹"));other.Pins.Add(Path.Combine(d,"未知.dat"));pics.Pins.Add(Path.Combine(d,"照片.png"));old.Zones.AddRange(new[]{folders,other,pics});old.Rules.Single(r=>r.Pattern=="folder").ZoneId="folders";old.Rules.Single(r=>r.Pattern=="archive").ZoneId="other";old.Rules.Single(r=>r.Pattern=="picture").ZoneId="pics";
+ var store=new ConfigStore(Path.Combine(root,"data"));store.Save(old);var newer=store.Load(area);A(newer.Zones.Count==2,"legacy merged to two");A(newer.Zones.Single(x=>x.Id=="docs").Pins.Count==4,"deduplicated all previous pins");A(newer.Rules.Where(r=>r.Pattern!="app").All(r=>r.ZoneId=="docs"),"rules redirected");A(File.Exists(path),"original file untouched");store.Save(newer);A(store.Load(area).Zones.Count==2,"idempotent upgrade");
+ pics.Title="自定义项目照片";store.Save(old);newer=store.Load(area);A(newer.Zones.Any(x=>x.Id=="pics"&&x.Title=="自定义项目照片")&&newer.Zones.Count==3,"custom renamed zone retained");
+ Console.WriteLine("PASS "+n+" unified file checks");return 0;
+ }catch(Exception ex){Console.WriteLine("FAIL "+ex.Message);return 1;}}
+}
